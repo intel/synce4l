@@ -170,6 +170,18 @@ Defines a string value expected on stdout stream when EEC is in FREERUN state.
 .IP eec_invalid_value
 Defines a string value expected on stdout stream when EEC is in INVALID state.
 .P
+.RS
+.RE
+.IP port_base_prio
+Linux dpll mode only. First dpll priority value assigned to port (recovered
+clock) sources, consecutive values are assigned in QL order, skipping values
+already used by forced_prio of external sources and dnu_prio. If unset, ports
+are managed together with external sources without forced_prio, starting from
+priority 0. Ignored if dpll subsystem is not used.
+.P
+.RS
+Unset by default, valid values are 0 - 65535
+.RE
 .RE
 
 .SS Port section
@@ -210,6 +222,27 @@ List of integers containing allowed extended SSM QLs separated by comma (`,`),
 other received ones would be discarded. If parameter is not provided, all QLs will
 be accepted.
 .P
+.RE
+
+.SS External source section
+Section with a name enclosed in curly brackets (e.g. [{SMA1}]) is the external
+source section. External sources participate in the best source selection.
+.RS
+Available options (see README.md for the full list):
+.IP forced_prio
+Linux dpll mode only. Fixed dpll priority value of the external source pin,
+overriding the QL based source ordering. The value is reserved for this source
+and never assigned to another one. If the source becomes unusable (e.g. its QL
+is set to DNU through the external API), it is deselected like any other
+source and gets the forced value back once usable again. Values must be unique
+among external sources of a device and differ from dnu_prio, otherwise device
+initialization fails. External sources without forced_prio are managed by
+synce4l and get the lowest unused priority values in QL order. Ignored if dpll
+subsystem is not used.
+.P
+.RS
+Unset by default, valid values are 0 - 65535
+.RE
 .RE
 
 .SH BUGS

@@ -157,6 +157,7 @@ SyncE device (until next device section).
 | `clock_id`              | None    | `0-MAX(u64)`       | Required when Linux dpll subsystem shall be used to control EEC, it refers to clock_id value of EEC type dpll in the system                                     |
 | `module_name`           | None    | string             | Required when Linux dpll subsystem shall be used to control EEC, it refers to name of kernel module that registered the dpll device in the system               |
 | `dnu_prio`              | unset   | `0-0xffff`         | Optional. Only for dpll devices that reserve one priority value in their table to mean "do not use" (e.g. ice/WPC, value 0xf). Leave unset for devices that have no such reserved value (e.g. zl3073x) - see note below.                        |
+| `port_base_prio`        | unset   | `0-0xffff`         | Optional, Linux dpll mode only. First dpll priority value used for port (recovered clock) sources, see [Priority management](#priority-management-linux-dpll-mode). If unset, ports share the priority range with managed external sources starting from 0. |
 
 > *Note on `dnu_prio`:* some dpll mux devices (e.g. ice/WPC) dedicate one priority
 > value to mark a deselected input pin as "do not use" (DNU); `dnu_prio` must be
@@ -202,8 +203,74 @@ best source selection algorithm for EEC
 | `panel_label`               | None    | string             | Used for Linux dpll subsystem based configuration. A label of a pin associated with the external EEC input in Linux dpll subsytem.                       |
 | `package_label`             | None    | string             | Used for Linux dpll subsystem based configuration. A label of a pin associated with the external EEC input in Linux dpll subsytem.                       |
 | `internal_prio`             | 128     | 0-255              | An internal source priority, higher priority (lower value) is used to select a source as better quality in case two sources are considered equal quality |
+| `forced_prio`               | unset   | `0-0xffff`         | Optional, Linux dpll mode only. Fixed dpll priority of the external source pin, overriding QL based ordering, see [Priority management](#priority-management-linux-dpll-mode). Must be unique and differ from `dnu_prio`. |
 
 > *Remark:* When dpll subsystem is used, a value of `board_label`, `panel_label` or `package_label` shall be provided, depending on a type of label that given input has registered in Linux dpll subsystem.
+
+### Priority management (Linux dpll mode)
+
+When the Linux dpll subsystem is used (`clock_id` and `module_name` set),
+synce4l selects the source indirectly: it ranks all usable sources and programs
+their dpll input pin priorities, the dpll then locks to the highest priority
+(lowest value) valid input. By default sources are ranked by QL (ties resolved
+with `internal_prio`) and get priorities `0, 1, 2, ...` in that order.
+
+The priority map can be partially fixed by the user:
+
+- `forced_prio` (external source section) - the external source always gets
+  the configured priority value, regardless of its QL compared to other
+  sources. This is an explicit override of the QL based selection: a forced
+  source with a worse QL may be selected by the dpll over a better one.
+  The QL advertised on the ports always follows the source actually locked by
+  the dpll, so the transmitted QL stays truthful.
+- `port_base_prio` (device section) - port (recovered clock) sources get
+  consecutive priority values starting from this value, in QL order, e.g.
+  with `port_base_prio 9` ports get 9, 10, 11, ... Only as many ports as there
+  are recovered clock mux parent pins (e.g. 2 on E810/E825, RCLKA/RCLKB) can
+  be connected to the dpll at a time; the priority of such a parent pin is
+  the priority of the port it carries.
+- External sources without `forced_prio` (and ports, if `port_base_prio` is
+  not set) are managed by synce4l: they get the lowest priority values not
+  used yet, in QL order.
+
+Allocation rules:
+
+- A `forced_prio` value is reserved for its source, even when the source is
+  currently not usable - other sources never take it.
+- `dnu_prio` value (if set) is never assigned to any source.
+- Ports and managed sources skip values that are already taken, e.g. with
+  `port_base_prio 9` and an external source forced to `10`, ports get 9 and 11.
+- An external source (forced or managed) whose QL is DNU or not on the QL
+  list of the network option (e.g. set via External API `SET_QL`) is
+  deselected the same way as any other unusable source (priority set to
+  `dnu_prio`, or pin state `DISCONNECTED` if `dnu_prio` is unset). A forced
+  source gets its forced priority back once its QL is usable again.
+- Duplicated `forced_prio` values or `forced_prio` equal to `dnu_prio` are
+  configuration errors and the device fails to initialize.
+- The valid priority range depends on the dpll device/driver and is not
+  checked by synce4l (e.g. zl3073x accepts 0-14, E810 firmware accepts 0-9).
+  A value outside of it is rejected by the kernel/firmware asynchronously,
+  synce4l does not report it and the pin keeps its previous priority, so make
+  sure that all `forced_prio` values and the whole port range starting from
+  `port_base_prio` fit into the supported range.
+- Both options are ignored (with a warning) when the dpll subsystem is not
+  used.
+
+Example: external sources forced to 0, 2, 13 and 14, two managed external
+sources and ports starting from 9:
+
+| Source            | Config              | Priority                         |
+| ----------------- | ------------------- | -------------------------------- |
+| `{SMA1}`          | `forced_prio 0`     | 0                                |
+| `{SMA2}`          | `forced_prio 2`     | 2                                |
+| `{REF3}`          | `forced_prio 13`    | 13                               |
+| `{REF4}`          | `forced_prio 14`    | 14                               |
+| `{U.FL1}`         | managed             | 1 or 3, by QL against `{U.FL2}`  |
+| `{U.FL2}`         | managed             | 1 or 3, by QL against `{U.FL1}`  |
+| best port         | `port_base_prio 9`  | 9                                |
+| second best port  | `port_base_prio 9`  | 10                               |
+
+See `configs/synce4l_forced_prio.cfg` for a complete config file.
 
 ### Config example
 
