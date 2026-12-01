@@ -28,6 +28,7 @@ struct synce_clock_source {
 		struct synce_port *port;
 	};
 	int internal_prio;
+	int forced_prio;	/* EXT_SRC only, -1 if priority is managed */
 	const char *name;
 };
 

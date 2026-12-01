@@ -42,6 +42,7 @@ struct synce_dev {
 	struct synce_dev_ctrl *dc;
 	struct dpll_mon *dpll_mon;
 	uint32_t dnu_prio;
+	int port_base_prio;
 	int rebuild_prio;
 	struct config *cfg;
 };
