@@ -105,6 +105,15 @@ uint16_t get_ext_src_priority_params(struct synce_ext_src *ext_src,
 				     const uint16_t **priority_list);
 
 /**
+ * check if QL of an external source is usable for synchronization, i.e. it is
+ * on the QL priority list of the network option (e.g. not DNU).
+ *
+ * @param ext_src	Questioned instance
+ * @return		1 if usable, 0 otherwise
+ */
+int synce_ext_src_ql_usable(struct synce_ext_src *ext_src);
+
+/**
  * check if ext source is an active dpll's input
  *
  * @param dpll_mon	Pointer to dpll_mon class

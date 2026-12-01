@@ -193,6 +193,18 @@ uint16_t get_ext_src_priority_params(struct synce_ext_src *ext_src,
 	return ext_src->priority_list_count;
 }
 
+int synce_ext_src_ql_usable(struct synce_ext_src *ext_src)
+{
+	uint16_t ql_priority = get_ext_src_ql_priority(ext_src);
+	int i;
+
+	for (i = 0; i < ext_src->priority_list_count; i++)
+		if (ext_src->priority_list[i] == ql_priority)
+			return 1;
+
+	return 0;
+}
+
 int synce_ext_src_is_active(struct dpll_mon *dpll_mon,
 			    struct synce_ext_src *ext_src)
 {

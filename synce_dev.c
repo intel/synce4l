@@ -574,7 +574,7 @@ static bool source_invalid(struct synce_clock_source *c)
 		return synce_port_is_rx_dnu(c->port) ||
 		       synce_port_rx_ql_failed(c->port) ||
 		       synce_port_tx_only(c->port);
-	return false;
+	return !synce_ext_src_ql_usable(c->ext_src);
 }
 
 int rebuild_inputs_prio(struct synce_dev *dev)
