@@ -94,6 +94,8 @@ struct dpll_mon {
 	int (*pin_disabled)(struct dpll_mon *dm, struct dpll_mon_pin *pin);
 	int init_err;
 	int pins_changed;
+	int thread_created;
+	int thread_stop;
 	pthread_mutex_t lock;
 
 	STAILQ_HEAD(pins_head, dpll_mon_pin) pins;
@@ -184,24 +186,18 @@ struct dpll_mon *dpll_mon_create(uint64_t clock_id, const char *module_name,
 static void *dpll_mon_thread(void *data)
 {
 	struct dpll_mon *dm = (struct dpll_mon *) data;
-	volatile enum dpll_mon_state *state;
 
 	if (!dm) {
 		pr_err("%s tx data is NULL", __func__);
 		pthread_exit(NULL);
 	}
 
-	state = &dm->state;
-	pr_debug("dpll_mon thread started state:%d", *state);
-	while (*state >= DPLL_MON_STATE_INIT_READY &&
-	       *state <= DPLL_MON_STATE_DPLL_REINIT) {
+	pr_debug("dpll_mon thread started state:%d", dm->state);
+	while (!__atomic_load_n(&dm->thread_stop, __ATOMIC_ACQUIRE)) {
 		nl_recvmsgs_default(dm->mon_sk);
 		usleep(MSEC_TO_USEC(20));
-	};
-	*state = (*state == DPLL_MON_STATE_STOPPING) ?
-		DPLL_MON_STATE_STOPPED : *state;
-	pr_debug("dpll_mon thread exit state %d=%s for %s", *state,
-		 *state == DPLL_MON_STATE_STOPPED ? "OK" : "failed", dm->name);
+	}
+	pr_debug("dpll_mon thread exit for %s", dm->name);
 	pthread_exit(NULL);
 }
 
@@ -941,13 +937,6 @@ static int dpll_mon_thread_create(void *data)
 		goto err_attr;
 	}
 
-	err = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-	if (err) {
-		pr_err("set dpll_mon thread detached failed for %s err=%d",
-		       name, err);
-		goto err_attr;
-	}
-
 	err = pthread_attr_setstacksize(&attr, SYNCE_THREAD_STACK_SIZE);
 	if (err) {
 		pr_err("set dpll_mon thread stack failed for %s err=%d",
@@ -961,6 +950,7 @@ static int dpll_mon_thread_create(void *data)
 		       name, err);
 		goto err_attr;
 	}
+	dm->thread_created = 1;
 
 	snprintf(thread_name, TASK_COMM_LEN, "dpll_mon-%s", name);
 	err = pthread_setname_np(*thread_id, thread_name);
@@ -979,20 +969,24 @@ void dpll_mon_destroy(struct dpll_mon *dm)
 {
 	struct dpll_mon_pin *pin;
 
+	/*
+	 * Notification callbacks of the monitor thread update dm->state, use a
+	 * dedicated flag to stop the thread and wait for it before freeing
+	 * the sockets it uses.
+	 */
+#ifndef UNIT_TESTS
+	if (dm->thread_created) {
+		__atomic_store_n(&dm->thread_stop, 1, __ATOMIC_RELEASE);
+		pthread_join(dm->thread_id, NULL);
+	}
+#endif
+	dpll_mon_state_set(dm, DPLL_MON_STATE_STOPPED);
 	if (dm->dev_sk)
 		nl_dpll_sk_destroy(dm->dev_sk);
 	if (dm->mon_sk)
 		nl_dpll_sk_destroy(dm->mon_sk);
 	if (dm->rt_sk)
 		nl_dpll_sk_destroy(dm->rt_sk);
-#ifdef UNIT_TESTS
-	dpll_mon_state_set(dm, DPLL_MON_STATE_STOPPED);
-#else
-	if (dm->state >= DPLL_MON_STATE_INIT_READY)
-		dpll_mon_state_set(dm, DPLL_MON_STATE_STOPPING);
-#endif
-	while (dm->state == DPLL_MON_STATE_STOPPING)
-		usleep(THREAD_STOP_SLEEP_USEC);
 	while ((pin = STAILQ_FIRST(&dm->pins))) {
 		STAILQ_REMOVE_HEAD(&dm->pins, list);
 		pin_destroy(pin);
