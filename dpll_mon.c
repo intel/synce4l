@@ -965,12 +965,6 @@ void dpll_mon_destroy(struct dpll_mon *dm)
 {
 	struct dpll_mon_pin *pin;
 
-	if (dm->dev_sk)
-		nl_dpll_sk_destroy(dm->dev_sk);
-	if (dm->mon_sk)
-		nl_dpll_sk_destroy(dm->mon_sk);
-	if (dm->rt_sk)
-		nl_dpll_sk_destroy(dm->rt_sk);
 #ifdef UNIT_TESTS
 	dpll_mon_state_set(dm, DPLL_MON_STATE_STOPPED);
 #else
@@ -979,6 +973,13 @@ void dpll_mon_destroy(struct dpll_mon *dm)
 #endif
 	while (dm->state == DPLL_MON_STATE_STOPPING)
 		usleep(THREAD_STOP_SLEEP_USEC);
+	/* monitor thread uses the sockets, free them once it has stopped */
+	if (dm->dev_sk)
+		nl_dpll_sk_destroy(dm->dev_sk);
+	if (dm->mon_sk)
+		nl_dpll_sk_destroy(dm->mon_sk);
+	if (dm->rt_sk)
+		nl_dpll_sk_destroy(dm->rt_sk);
 	while ((pin = STAILQ_FIRST(&dm->pins))) {
 		STAILQ_REMOVE_HEAD(&dm->pins, list);
 		pin_destroy(pin);
