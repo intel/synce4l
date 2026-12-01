@@ -650,6 +650,13 @@ static int dev_step_dpll(struct synce_dev *dev)
 	struct synce_clock_source *c, *active = NULL;
 	int ret = 0;
 
+	/*
+	 * Pin requests are asynchronous, a decision taken before the
+	 * notification of a previous request arrived could use a stale cache,
+	 * re-evaluate the priorities once the cache changed.
+	 */
+	if (dpll_mon_pins_changed(dev->dpll_mon))
+		dev->rebuild_prio = 1;
 	if (dev->rebuild_prio || rx_ql_changed(dev) ||
 	    (dev->best_source && dev->best_source->type == PORT &&
 	     (synce_port_is_rx_dnu(dev->best_source->port) ||
