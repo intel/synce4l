@@ -30,6 +30,7 @@ struct synce_clock_source *synce_clock_source_create()
 		return NULL;
 	}
 	memset(p, 0, sizeof(struct synce_clock_source));
+	p->forced_prio = -1;
 
 	return p;
 }
@@ -72,6 +73,7 @@ int synce_clock_source_init(struct synce_clock_source *clksrc,
 	if (clksrc->type == PORT)
 		return synce_port_init(clksrc->port, cfg, network_option,
 				       is_extended, recovery_time, dpll_mon);
+	clksrc->forced_prio = config_get_int(cfg, clksrc->name, "forced_prio");
 	return synce_ext_src_init(clksrc->ext_src, cfg,
 				  network_option, is_extended, dpll_mon);
 }
