@@ -24,6 +24,16 @@ struct dpll_mon;
 int dpll_mon_dev_running(struct dpll_mon *dm);
 
 /**
+ * Check and clear the flag set when a kernel notification changed the cached
+ * prio or state of any pin. Pin requests are asynchronous, the cache is updated
+ * only by notifications, so a caller relying on the cache shall re-evaluate it.
+ *
+ * @param dm		Questioned instance
+ * @return		0 - no change, 1 - pin prio or state changed
+ */
+int dpll_mon_pins_changed(struct dpll_mon *dm);
+
+/**
  * Create a dpll mon instance.
  *
  * @param clock_id	Clock id of dpll
