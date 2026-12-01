@@ -577,20 +577,90 @@ static bool source_invalid(struct synce_clock_source *c)
 	return !synce_ext_src_ql_usable(c->ext_src);
 }
 
+#define PRIO_UNASSIGNED	UINT32_MAX
+
+/*
+ * A priority value is taken if it is the device dnu_prio, a forced_prio of any
+ * external source (also of currently invalid one, so its slot is kept for it),
+ * or was already assigned to another source in this rebuild.
+ */
+static bool prio_taken(struct synce_dev *dev, const uint32_t *prios, int num,
+		       uint32_t prio)
+{
+	struct synce_clock_source *c;
+	int i;
+
+	if (prio == dev->dnu_prio)
+		return true;
+	LIST_FOREACH(c, &dev->clock_sources, list)
+		if (c->forced_prio >= 0 && (uint32_t)c->forced_prio == prio)
+			return true;
+	for (i = 0; i < num; i++)
+		if (prios[i] == prio)
+			return true;
+
+	return false;
+}
+
+static uint32_t next_free_prio(struct synce_dev *dev, const uint32_t *prios,
+			       int num, uint32_t from)
+{
+	while (prio_taken(dev, prios, num, from))
+		from++;
+
+	return from;
+}
+
+/*
+ * Map valid sources, already sorted by QL (best first), to dpll priorities:
+ * 1. external sources with forced_prio get their configured value,
+ * 2. if port_base_prio is configured, ports get consecutive free values
+ *    starting from port_base_prio,
+ * 3. all remaining sources get consecutive free values starting from 0.
+ * Without forced_prio and port_base_prio it results in priorities 0..n-1.
+ */
+static void assign_prios(struct synce_dev *dev,
+			 struct synce_clock_source **prioritized,
+			 uint32_t *prios, int num)
+{
+	uint32_t next;
+	int i;
+
+	for (i = 0; i < num; i++) {
+		prios[i] = PRIO_UNASSIGNED;
+		if (prioritized[i]->type == EXT_SRC &&
+		    prioritized[i]->forced_prio >= 0)
+			prios[i] = prioritized[i]->forced_prio;
+	}
+	if (dev->port_base_prio >= 0) {
+		next = dev->port_base_prio;
+		for (i = 0; i < num; i++) {
+			if (prioritized[i]->type != PORT)
+				continue;
+			next = next_free_prio(dev, prios, num, next);
+			prios[i] = next++;
+		}
+	}
+	next = 0;
+	for (i = 0; i < num; i++) {
+		if (prios[i] != PRIO_UNASSIGNED)
+			continue;
+		next = next_free_prio(dev, prios, num, next);
+		prios[i] = next++;
+	}
+}
+
 int rebuild_inputs_prio(struct synce_dev *dev)
 {
 	struct synce_clock_source *c, *best_c, **all, **prioritized;
-	int i = 0, prio_count = 0, j, best_c_idx = 0, ret;
-	uint32_t prio;
+	int i = 0, prio_count = 0, j, best_c_idx = 0, ret = -ENOMEM;
+	uint32_t prio, *prios;
 
 	all = calloc(dev->num_clock_sources, sizeof(*all));
-	if (!all)
-		return -ENOMEM;
 	prioritized = calloc(dev->num_clock_sources, sizeof(*prioritized));
-	if (!prioritized) {
-		free(all);
-		return -ENOMEM;
-	}
+	prios = calloc(dev->num_clock_sources, sizeof(*prios));
+	if (!all || !prioritized || !prios)
+		goto free_out;
 	LIST_FOREACH(c, &dev->clock_sources, list)
 		all[i++] = c;
 
@@ -616,6 +686,7 @@ int rebuild_inputs_prio(struct synce_dev *dev)
 
 	pr_debug("considered valid clock sources num: %d on %s",
 		 prio_count, dev->name);
+	assign_prios(dev, prioritized, prios, prio_count);
 	/* invalidate obsolate sources */
 	for (i = 0; i < dev->num_clock_sources; i++) {
 		if (!all[i])
@@ -629,10 +700,10 @@ int rebuild_inputs_prio(struct synce_dev *dev)
 		if (!prioritized[i])
 			break;
 		if (!synce_clock_source_prio_get(dev->dpll_mon, prioritized[i], &prio))
-			if ((int)prio == i)
+			if (prio == prios[i])
 				continue;
 		ret = synce_clock_source_prio_set(dev->dpll_mon,
-						  prioritized[i], i);
+						  prioritized[i], prios[i]);
 		if (ret)
 			goto free_out;
 	}
@@ -641,6 +712,7 @@ int rebuild_inputs_prio(struct synce_dev *dev)
 free_out:
 	free(all);
 	free(prioritized);
+	free(prios);
 
 	return ret;
 }
@@ -779,6 +851,38 @@ void synce_dev_set_ext_src_ql(struct synce_dev *dev, char *ext_src_name,
 	synce_dev_step(dev);
 }
 
+static int check_prio_config(struct synce_dev *dev)
+{
+	struct synce_clock_source *c, *o;
+
+	LIST_FOREACH(c, &dev->clock_sources, list) {
+		if (c->forced_prio < 0)
+			continue;
+		if (!dev->dpll_mon) {
+			pr_warning("forced_prio of %s ignored, no dpll on %s",
+				   c->name, dev->name);
+			continue;
+		}
+		if ((uint32_t)c->forced_prio == dev->dnu_prio) {
+			pr_err("forced_prio %d of %s equals dnu_prio on %s",
+			       c->forced_prio, c->name, dev->name);
+			return -EINVAL;
+		}
+		for (o = LIST_NEXT(c, list); o; o = LIST_NEXT(o, list)) {
+			if (o->forced_prio == c->forced_prio) {
+				pr_err("forced_prio %d used by both %s and %s on %s",
+				       c->forced_prio, c->name, o->name,
+				       dev->name);
+				return -EINVAL;
+			}
+		}
+	}
+	if (!dev->dpll_mon && dev->port_base_prio >= 0)
+		pr_warning("port_base_prio ignored, no dpll on %s", dev->name);
+
+	return 0;
+}
+
 int synce_dev_init(struct synce_dev *dev, struct config *cfg)
 {
 	const char *eec_get_state_cmd, *module_name;
@@ -806,6 +910,7 @@ int synce_dev_init(struct synce_dev *dev, struct config *cfg)
 	module_name = config_get_string(cfg, dev->name, "module_name");
 	clock_id = config_get_u64(cfg, dev->name, "clock_id");
 	dev->dnu_prio = config_get_int(cfg, dev->name, "dnu_prio");
+	dev->port_base_prio = config_get_int(cfg, dev->name, "port_base_prio");
 	dev->dc = synce_dev_ctrl_create();
 	if (!dev->dc) {
 		pr_err("device_ctrl create fail on %s", dev->name);
@@ -834,6 +939,8 @@ int synce_dev_init(struct synce_dev *dev, struct config *cfg)
 		goto err;
 	}
 	if (init_ports(&count, &clock_source_count, dev, cfg))
+		goto err;
+	if (check_prio_config(dev))
 		goto err;
 
 	dev->num_ports = count;
