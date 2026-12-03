@@ -197,6 +197,7 @@ struct config_item config_tab_synce[] = {
 	DEV_ITEM_U64("clock_id", 0, 0, 0xffffffffffffffff),
 	DEV_ITEM_STR("module_name", NULL),
 	DEV_ITEM_INT("dnu_prio", -1, -1, 0xffff),
+	DEV_ITEM_INT("port_base_prio", -1, -1, 0xffff),
 	PORT_ITEM_STR("allowed_qls", NULL),
 	PORT_ITEM_STR("allowed_ext_qls", NULL),
 	PORT_ITEM_STR("recover_clock_enable_cmd", NULL),
@@ -210,6 +211,7 @@ struct config_item config_tab_synce[] = {
 	EXT_ITEM_INT("input_ext_QL", 0, 0, 255),
 	EXT_ITEM_STR("external_enable_cmd", NULL),
 	EXT_ITEM_STR("external_disable_cmd", NULL),
+	EXT_ITEM_INT("forced_prio", -1, -1, 0xffff),
 	SRC_ITEM_INT("internal_prio", 128, 0, 255),
 };
 

@@ -1136,37 +1136,68 @@ int dpll_mon_pin_tx_only(struct dpll_mon_pin *pin)
 	return pin && pin->no_pin;
 }
 
+/* nl_dpll_* return number of bytes sent on success, callers expect 0 */
+static int nl_ret(int ret)
+{
+	return ret < 0 ? ret : 0;
+}
+
 int disconnect_parent(struct dpll_mon *dm, uint32_t pin_id, uint32_t parent_id)
 {
-	return nl_dpll_pin_parent_state_set(dm->dev_sk, dm->family, pin_id,
-					    parent_id,
-					    DPLL_PIN_STATE_DISCONNECTED);
+	return nl_ret(nl_dpll_pin_parent_state_set(dm->dev_sk, dm->family,
+						   pin_id, parent_id,
+						   DPLL_PIN_STATE_DISCONNECTED));
 }
 
 int connect_parent(struct dpll_mon *dm, uint32_t pin_id, uint32_t parent_id)
 {
-	return nl_dpll_pin_parent_state_set(dm->dev_sk, dm->family, pin_id,
-					    parent_id,
-					    DPLL_PIN_STATE_CONNECTED);
+	return nl_ret(nl_dpll_pin_parent_state_set(dm->dev_sk, dm->family,
+						   pin_id, parent_id,
+						   DPLL_PIN_STATE_CONNECTED));
 }
 
+/*
+ * The pin cache is refreshed by asynchronous kernel notifications. Store the
+ * requested value once a request is sent, so decisions taken before the
+ * notification arrives (e.g. re-enabling a pin parked a moment ago) do not use
+ * a stale value. The notification overwrites it with the value applied by HW.
+ */
 int set_prio(struct dpll_mon *dm, uint32_t pin_id, uint32_t prio)
 {
+	struct dpll_mon_pin *pin;
+	int ret;
+
 	pr_debug("trying set prio=%u for pin:%u on %s", prio, pin_id, dm->name);
-	return nl_dpll_pin_prio_set(dm->dev_sk, dm->family, pin_id,
-				    dm->dpll_id, prio);
+	ret = nl_ret(nl_dpll_pin_prio_set(dm->dev_sk, dm->family, pin_id,
+					  dm->dpll_id, prio));
+	pin = find_pin(dm, pin_id);
+	if (!ret && pin)
+		pin->prio = prio;
+	return ret;
+}
+
+static int pin_state_set(struct dpll_mon *dm, uint32_t pin_id,
+			 enum dpll_pin_state state)
+{
+	struct dpll_mon_pin *pin;
+	int ret;
+
+	ret = nl_ret(nl_dpll_pin_state_set(dm->dev_sk, dm->family, pin_id,
+					   dm->dpll_id, state));
+	pin = find_pin(dm, pin_id);
+	if (!ret && pin)
+		pin->state = state;
+	return ret;
 }
 
 static int disconnect_pin(struct dpll_mon *dm, uint32_t pin_id)
 {
-	return nl_dpll_pin_state_set(dm->dev_sk, dm->family, pin_id,
-				    dm->dpll_id, DPLL_PIN_STATE_DISCONNECTED);
+	return pin_state_set(dm, pin_id, DPLL_PIN_STATE_DISCONNECTED);
 }
 
 static int select_pin(struct dpll_mon *dm, uint32_t pin_id)
 {
-	return nl_dpll_pin_state_set(dm->dev_sk, dm->family, pin_id,
-				    dm->dpll_id, DPLL_PIN_STATE_SELECTABLE);
+	return pin_state_set(dm, pin_id, DPLL_PIN_STATE_SELECTABLE);
 }
 
 /*
@@ -1254,6 +1285,9 @@ int dpll_mon_pin_prio_get(struct dpll_mon *dm, struct dpll_mon_pin *pin,
 	if (pin->no_pin)
 		return -EINVAL;
 	if (pin->prio_valid) {
+		/* parked pin keeps its prio, report none so caller re-enables */
+		if (dm->pin_disabled(dm, pin))
+			return -EINVAL;
 		*prio = pin->prio;
 		return 0;
 	}
