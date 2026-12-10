@@ -13,6 +13,8 @@ on:
     - cron: '39 18 * * 1'
   push:
     branches: [ "main" ]
+  pull_request:
+    branches: [ "main", "dev" ]
 
 # Declare default permissions as read only.
 permissions: read-all
@@ -54,7 +56,8 @@ jobs:
           # For private repositories:
           #   - `publish_results` will always be set to `false`, regardless
           #     of the value entered here.
-          publish_results: true
+          # Pull requests cannot publish (no OIDC token for forks).
+          publish_results: ${{ github.event_name != 'pull_request' }}
 
       # Upload the results as artifacts (optional). Commenting out will disable uploads of run results in SARIF
       # format to the repository Actions tab.
