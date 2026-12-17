@@ -1,6 +1,30 @@
 # Changelog
 This file will carry any notable changes made to `synce4l` project.
 
+## 1.2.0 - 17th December 2026
+* stop and join the monitor thread before freeing its sockets
+* add forced priorities of external sources and port base priority
+* deselect external sources with unusable QL
+* fix pin request results and re-enabling of parked pins
+* run source selection when device enters running state
+* fix leak of client payload on GET_QL/GET_EXT_QL
+* reset tlv_num for every client request
+* reject zero-length SET_QL/SET_EXT_QL values
+* avoid SIGPIPE when client disconnects early
+* support tx-only ports without a dpll pin
+* clarify dnu_prio is optional and only for legacy DNU-priority devices
+* support state-based pin parking for devices without dnu_prio
+* use bundled dpll.h when system header lacks operstate
+* detect active reference via pin operstate
+* sync linux/dpll.h from kernel uapi
+
+CI and repository tooling:
+* add CodeQL analysis workflow
+* bump github-actions dependencies
+* run scorecard on pull requests
+* add dependabot.yml
+* update ossf scorecard version
+
 ## 1.1.2 - 7th July 2026
  * fix infinite loop in dpll_mon_destroy() without DPLL
 
